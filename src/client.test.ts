@@ -46,6 +46,23 @@ describe("ApiClient", () => {
     }));
   });
 
+  it.each(["invalid\nprivate", "Bearer private", "hlo_private"])("rejects malformed or MCP credentials locally", async (token) => {
+    const fetch = vi.spyOn(globalThis, "fetch");
+    const error = await new ApiClient({ token }).listTools().catch(error => error);
+    expect(error.message).toContain("personal API token");
+    expect(error.message).not.toContain("private");
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it("trims a script token consistently and preserves the active token source in login guidance", async () => {
+    vi.stubEnv("HL_TOKEN", "  environment-token\n");
+    const fetch = vi.spyOn(globalThis, "fetch").mockImplementation(async () => Response.json({}, { status: 401 }));
+    await expect(new ApiClient().listTools()).rejects.toThrow("Update HL_TOKEN");
+    expect(fetch.mock.calls[0][1]?.headers).toMatchObject({ Authorization: "Bearer environment-token" });
+    vi.stubEnv("HL_TOKEN", undefined);
+    await expect(new ApiClient().listTools()).rejects.toThrow("Run hl auth login");
+  });
+
   it("preserves signed payload bytes inside the arguments envelope and returns the whole MCP result", async () => {
     const result = { content: [], structuredContent: { orderID: "order-1" }, isError: false };
     const fetch = vi.spyOn(globalThis, "fetch").mockResolvedValue(Response.json(result));

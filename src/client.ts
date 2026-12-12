@@ -1,14 +1,20 @@
 import { loadConfig, DEFAULT_API_URL } from "./config.js";
 import type { GlobalOptions, ToolCatalog, ToolResult } from "./types.js";
 
-export function validateApiUrl(value: string): string {
+export function validateTransport(value: string): URL {
   const url = new URL(value);
   const loopback = url.hostname === "localhost" || url.hostname === "[::1]"
     || /^127\.\d+\.\d+\.\d+$/.test(url.hostname);
   if (url.protocol !== "https:" && !(url.protocol === "http:" && loopback)) {
     throw new Error("API URL must use HTTPS (HTTP is allowed for loopback development servers).");
   }
-  if (url.username || url.password || url.pathname !== "/" || url.search || url.hash) {
+  if (url.username || url.password) throw new Error("URLs must not include credentials.");
+  return url;
+}
+
+export function validateApiUrl(value: string): string {
+  const url = validateTransport(value);
+  if (url.pathname !== "/" || url.search || url.hash) {
     throw new Error("API URL must be an origin, for example https://hedgelayer.ai.");
   }
   return url.origin;
@@ -18,16 +24,16 @@ export class ApiClient {
   readonly apiUrl: string;
   private readonly token: string | null;
   private readonly verbose: boolean;
+  private readonly authHint: string;
 
   constructor(opts: GlobalOptions = {}) {
     const config = loadConfig();
     this.apiUrl = validateApiUrl(opts.apiUrl ?? process.env.HL_API_URL ?? config.api_url ?? DEFAULT_API_URL);
-    this.token = opts.token ?? process.env.HL_TOKEN ?? config.token;
+    this.token = (opts.token ?? process.env.HL_TOKEN ?? config.token)?.trim() || null;
+    this.authHint = opts.token !== undefined ? "Use a current personal token"
+      : process.env.HL_TOKEN !== undefined ? "Update HL_TOKEN with a current personal token"
+      : "Run hl auth login with a current personal token";
     this.verbose = opts.verbose ?? false;
-  }
-
-  get isAuthenticated(): boolean {
-    return Boolean(this.token);
   }
 
   async listTools(): Promise<ToolCatalog> {
@@ -40,21 +46,33 @@ export class ApiClient {
     if (!/^[a-zA-Z0-9_-]+$/.test(name)) {
       throw new Error("Tool names may contain only letters, numbers, underscores, and hyphens.");
     }
-    const result = await this.request<ToolResult>("POST", `/api/v1/tools/${name}`, { arguments: args });
+    const result = await this.request<ToolResult>("POST", `/api/v1/tools/${name}`, { arguments: args })
+      .catch((error: unknown) => {
+        // The HTTP gateway also returns MCP error results with provider 5xx statuses.
+        if (error instanceof ApiError && error.toolResult) return error.toolResult;
+        throw error;
+      });
     if (!Array.isArray(result?.content) || (result.isError !== undefined && typeof result.isError !== "boolean")) {
       throw new Error("API returned an invalid tool result.");
     }
     return result;
   }
 
-  private async request<T>(method: "GET" | "POST", path: string, body?: unknown): Promise<T> {
-    const headers: Record<string, string> = { Accept: "application/json" };
-    if (this.token) headers.Authorization = `Bearer ${this.token}`;
+  protected async send(method: "GET" | "POST" | "DELETE", path: string, body?: unknown): Promise<Response> {
+    if (!this.token) throw new Error("No API token configured. Run hl auth login or set HL_TOKEN.");
+    // Fetch can include an invalid header value in its exception text.
+    if (/[^\x21-\x7e]/.test(this.token) || this.token.startsWith("hlo_")) {
+      throw new Error("Paste only the personal API token, without a Bearer prefix. OAuth tokens work only on /mcp.");
+    }
+    const headers: Record<string, string> = {
+      Accept: "application/json, text/plain",
+      Authorization: `Bearer ${this.token}`,
+    };
     if (body !== undefined) headers["Content-Type"] = "application/json";
     const url = `${this.apiUrl}${path}`;
-    if (this.verbose) process.stderr.write(`${method} ${url}\n`);
+    if (this.verbose) process.stderr.write(`${method} ${url.split("?")[0]}\n`);
 
-    // Never retry a tool call: it may submit or cancel an order.
+    // Send each request once, including uploads and tool calls.
     const response = await fetch(url, {
       method,
       headers,
@@ -63,8 +81,19 @@ export class ApiClient {
       signal: AbortSignal.timeout(65_000),
     });
     if (this.verbose) process.stderr.write(`HTTP ${response.status}\n`);
+    if (!response.ok) {
+      if (response.status === 401) {
+        await response.body?.cancel();
+        throw new ApiError(401, `Unauthorized. ${this.authHint} from ${this.apiUrl}/account/tokens.`);
+      }
+      throw new ApiError(response.status, await response.text(), this.token);
+    }
+    return response;
+  }
+
+  protected async request<T>(method: "GET" | "POST", path: string, body?: unknown): Promise<T> {
+    const response = await this.send(method, path, body);
     const text = await response.text();
-    if (!response.ok) throw new ApiError(response.status, text);
     try {
       return JSON.parse(text) as T;
     } catch {
@@ -74,17 +103,26 @@ export class ApiClient {
 }
 
 export class ApiError extends Error {
-  constructor(readonly status: number, body: string) {
+  readonly toolResult?: ToolResult;
+
+  constructor(readonly status: number, body: string, token?: string) {
     let message = body || "Request failed";
+    let toolResult: ToolResult | undefined;
     try {
-      const parsed = JSON.parse(body);
-      if (typeof parsed?.error === "string") message = parsed.error;
+      const parsed = JSON.parse(body, (_key, value) =>
+        token && typeof value === "string" ? value.replaceAll(token, "[redacted]") : value,
+      );
+      if (status >= 500 && parsed?.isError === true && Array.isArray(parsed.content)) {
+        toolResult = parsed;
+        message = "Tool service error";
+      } else if (typeof parsed?.error === "string") message = parsed.error;
       else if (typeof parsed?.error?.message === "string") message = parsed.error.message;
       else if (typeof parsed?.message === "string") message = parsed.message;
     } catch {
       // Keep the response text for non-JSON errors.
     }
-    super(`API error ${status}: ${message}`);
+    super(`API error ${status}: ${token ? message.replaceAll(token, "[redacted]") : message}`);
     this.name = "ApiError";
+    this.toolResult = toolResult;
   }
 }

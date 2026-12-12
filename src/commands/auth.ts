@@ -46,17 +46,18 @@ export function registerAuthCommands(program: Command): void {
     .description("Validate and save an API token (hidden prompt, --token, or HL_TOKEN)")
     .action(async () => {
       const options = program.opts<GlobalOptions>();
-      let token = options.token ?? process.env.HL_TOKEN;
+      const provided = options.token ?? process.env.HL_TOKEN;
+      let token = provided;
       if (token === undefined) {
         if (!process.stdin.isTTY) {
           throw new Error("Interactive login requires a terminal. Set HL_TOKEN for scripts.");
         }
-        process.stderr.write("Create an API token in Hedge Layer account settings.\n");
+        process.stderr.write("Create a personal token under Account → API tokens.\n");
         token = await promptHidden("Paste your API token: ");
       }
       token = token.trim();
       if (!token) throw new Error("API token cannot be empty.");
-      const client = new ApiClient({ ...options, token });
+      const client = new ApiClient(provided === undefined ? { ...options, token } : options);
       await client.listTools();
       saveConfig({ api_url: client.apiUrl, token });
       json({ authenticated: true, api_url: client.apiUrl, config: configPath() });
@@ -66,9 +67,6 @@ export function registerAuthCommands(program: Command): void {
     .description("Validate the current API token")
     .action(async () => {
       const client = new ApiClient(program.opts<GlobalOptions>());
-      if (!client.isAuthenticated) {
-        throw new Error("No API token configured. Run hl auth login or set HL_TOKEN.");
-      }
       await client.listTools();
       json({ authenticated: true, api_url: client.apiUrl });
     });

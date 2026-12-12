@@ -1,5 +1,19 @@
 # Changelog
 
+## [5.1.0] - Unreleased
+
+- Add `hl files list`, `read`, `download` and `upload` for the workspace API.
+  Verify downloads, require explicit revisions for replacements and release
+  pending reservations after failures.
+- Explain how to recover from HTTP 401 and preserve permission errors on HTTP
+  403. Trim surrounding whitespace consistently for all token sources.
+- Update help and documentation for current personal tokens and read-only tools.
+- Preserve structured tool errors returned with HTTP 5xx on stdout and exit 1.
+- Upgrade Commander to 14, align the Node types with Node 22 and refresh
+  lint, build and test dependencies. Remove the minimatch and esbuild overrides.
+- Rebuild before packing so local tarballs contain the current CLI.
+- Include the private credential storage fix since 5.0.0.
+
 ## [5.0.0] - 2026-09-06
 
 - Replace the research CLI with `hl tools [name]` and `hl call <name>` against

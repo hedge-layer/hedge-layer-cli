@@ -1,19 +1,9 @@
 # @hedge-layer/cli
 
-[Hedge Layer](https://github.com/hedge-layer/hedge-layer) is a unified layer for
-financial data and trade execution. Its main service exposes tools through MCP
-at `/mcp` and the HTTP API. The `hl` CLI calls that API to offer the same
-operations to agents and scripts that prefer command-line tools. The web app
-provides connection instructions and API token management.
-
-[Agent H](https://github.com/hedge-layer/agent-h) is the native MCP agent and an
-optional client. You can use Codex, Claude Code, Python, or any other compatible
-client. Research workflows belong to the chosen agent; the CLI discovers tool
-schemas from the service and forwards the arguments you supply.
-
-Current tools cover Polymarket and Hyperliquid market search, Polymarket market
-data and order books, web evidence search, and locally signed Polymarket order
-submission, lookup, and cancellation. Matching and settlement stay at the venue.
+Use `hl` to discover and call [Hedge Layer](https://hedgelayer.ai) financial
+data tools and manage saved research files. The CLI uses the HTTP API.
+The tool catalog and schemas are shared with MCP. Saved files use the
+separate workspace API.
 
 ## Install
 
@@ -28,10 +18,13 @@ CLI 5.x requires Node.js 22 or later and a Hedge Layer server providing the
 
 ## Quick start
 
-Create an API token in your Hedge Layer account settings, then:
+Create a [personal API token](https://hedgelayer.ai/account/tokens). All new
+tokens include `read`. Select **Upload and replace files** if needed.
+Run the following commands and paste the token at the hidden prompt.
 
 ```bash
 hl auth login
+hl auth status
 hl tools
 hl tools search_markets
 hl call search_markets --args '{"query":"bitcoin","venues":["polymarket","hyperliquid"],"limit":5}'
@@ -51,12 +44,17 @@ shell or secret manager. Set `HL_API_URL` to use another server, or pass
 | `hl call <name> [--args <json> \| --file <path> \| --stdin]` | Invoke a tool with a JSON object; defaults to `{}` |
 | `hl auth login` | Validate and save an API token |
 | `hl auth status` | Validate the active token against the tool catalog |
-| `hl auth logout` | Remove the saved token; environment variables and flags still apply |
+| `hl auth logout` | Remove the saved token. Environment variables and flags still apply |
+| `hl files list [--prefix <prefix>]` | Show usage and saved files, including revision IDs |
+| `hl files read <path> [--revision <id>]` | Return a text file up to 2 MB as JSON with `path` and `text` |
+| `hl files download <path> <destination> [--revision <id>]` | Verify size and SHA-256 and write a new local file |
+| `hl files upload <source> <path> [--expected-revision <id>]` | Upload a local file up to 25 MB |
 
 All successful command output is JSON on stdout. Prompts and diagnostics go to
 stderr. `hl call` preserves the complete MCP result, including `content`,
 `structuredContent`, and `isError`. Tool errors (`isError: true`) retain their
-JSON output and exit with status 1. HTTP, network, and input errors also exit
+JSON output and exit with status 1, including structured tool errors returned
+with HTTP 5xx. Other HTTP, network, and input errors also exit
 with status 1, with a JSON error on stderr. Command-line usage errors are
 printed by the argument parser.
 
@@ -72,37 +70,36 @@ Use `hl tools` as the authoritative list for your server. Tool names, schemas,
 and `requiredScope` come from the API, so the CLI does not need a release when
 a provider adds a tool.
 
-## Execution
+## Saved files and permissions
 
-Polymarket order submission, cancellation, and order lookup use locally signed
-venue requests. Create a Hedge Layer token with `read` and `trade` scopes for
-submission and cancellation; order lookup requires `read`. New tokens are
-read-only by default. Inspect the exact schemas first:
-
-```bash
-hl tools submit_polymarket_order
-hl tools cancel_polymarket_order
-hl tools get_polymarket_order
-```
-
-Use the venue SDK locally to sign the order and its request authentication.
-Your signing code should produce an arguments object containing `signed_body`
-(the exact signed request body as a string) and `auth` (address, API key,
-passphrase, timestamp, and signature). Pass that object through stdin or a
-private file so credentials do not enter shell history:
+The `files` commands require CLI 5.1 or later. `read` lets you list, read and
+download files. Uploads and replacements also require `workspace:write`.
+You can leave **Delete files** off. `hl call --file` reads local JSON arguments
+for a tool call and does not upload a saved file.
 
 ```bash
-hl call submit_polymarket_order --stdin < signed-order-arguments.json
-hl call cancel_polymarket_order --stdin < signed-cancellation-arguments.json
-hl call get_polymarket_order --stdin < signed-order-lookup-arguments.json
+hl files list --prefix uploads/
+hl files upload report.csv uploads/report.csv
+hl files read uploads/report.csv
+hl files download uploads/report.csv copy.csv
 ```
 
-Order lookup arguments contain `order_id` and `auth` instead of `signed_body`.
-The CLI preserves the exact `signed_body` string. It never signs requests,
-requests wallet private keys or CLOB API secrets, or retries calls. If a
-submission times out, reconcile its status with the venue before submitting
-again. See the [Hedge Layer execution guide](https://hedgelayer.ai/docs/execution)
-for the server contract and signing workflow.
+To replace a file, check its current revision with `hl files list`, then use
+`hl files upload report.csv uploads/report.csv --expected-revision <id>`.
+A missing or stale revision on replacement returns HTTP 409. Downloads refuse
+to overwrite local files. If the list returns `{"enabled":false}`, the server
+has disabled saved files.
+
+## Troubleshooting login
+
+- Check `hl --version`. Version 4 validates against the removed `/api/profile`
+  route. Upgrade to v5 and run `hl auth login` again.
+- HTTP 401 means the server did not accept the active credential. Use the full
+  personal token from the API tokens page. MCP OAuth access tokens work only on
+  `/mcp`. Check whether `HL_TOKEN` overrides your saved token before logging in.
+- HTTP 403 on upload with a missing `workspace:write` permission means you need
+  a token with **Upload and replace files** selected. `hl auth status` checks
+  read access to the tool catalog only.
 
 ## Configuration
 
@@ -121,6 +118,9 @@ Redirects are rejected. Verbose output includes method, URL, and status only.
 
 ## Development
 
+Use Node.js 22.18 or later in the Node 22 series for development, matching CI.
+The built CLI still runs on Node.js 22.0 and later.
+
 ```bash
 npm ci
 npm run typecheck
@@ -128,11 +128,12 @@ npm run lint
 npm test
 npm run build
 node dist/index.mjs --help
+npm pack --dry-run
 ```
 
 Tests cover the HTTP contract, the built binary against a local API server,
-authentication, signed payload preservation, error exits, redirects, and
-configuration permissions. They do not place live orders.
+authentication, workspace transfers, error exits, redirects and configuration
+permissions. No live account or storage service is needed.
 
 This is a fresh command surface: the former `brief`, `research`, `feed`,
 `signal`, `quote`, and `profile` commands have been removed. Use the server's
