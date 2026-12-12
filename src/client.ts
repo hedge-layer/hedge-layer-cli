@@ -20,6 +20,10 @@ export function validateApiUrl(value: string): string {
   return url.origin;
 }
 
+export function resolveApiUrl(options: GlobalOptions, config = loadConfig()): string {
+  return validateApiUrl(options.apiUrl ?? process.env.HL_API_URL ?? config.api_url ?? DEFAULT_API_URL);
+}
+
 export class ApiClient {
   readonly apiUrl: string;
   private readonly token: string | null;
@@ -28,8 +32,13 @@ export class ApiClient {
 
   constructor(opts: GlobalOptions = {}) {
     const config = loadConfig();
-    this.apiUrl = validateApiUrl(opts.apiUrl ?? process.env.HL_API_URL ?? config.api_url ?? DEFAULT_API_URL);
-    this.token = (opts.token ?? process.env.HL_TOKEN ?? config.token)?.trim() || null;
+    this.apiUrl = resolveApiUrl(opts, config);
+    const suppliedToken = opts.token ?? process.env.HL_TOKEN;
+    // A URL override alone must not re-target an existing login.
+    if (suppliedToken === undefined && config.token && this.apiUrl !== validateApiUrl(config.api_url)) {
+      throw new Error("Saved login belongs to a different API origin. Run hl auth login for this origin or supply HL_TOKEN.");
+    }
+    this.token = (suppliedToken ?? config.token)?.trim() || null;
     this.authHint = opts.token !== undefined ? "Use a current personal token"
       : process.env.HL_TOKEN !== undefined ? "Update HL_TOKEN with a current personal token"
       : "Run hl auth login with a current personal token";

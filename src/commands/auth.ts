@@ -2,7 +2,7 @@ import { Command } from "commander";
 import readline from "node:readline/promises";
 import { Writable } from "node:stream";
 import { saveConfig, clearConfig, configPath } from "../config.js";
-import { ApiClient } from "../client.js";
+import { ApiClient, resolveApiUrl } from "../client.js";
 import type { GlobalOptions } from "../types.js";
 import { json } from "../output.js";
 
@@ -45,15 +45,17 @@ export function registerAuthCommands(program: Command): void {
   auth.command("login")
     .description("Validate and save an API token (hidden prompt, --token, or HL_TOKEN)")
     .action(async () => {
-      const options = program.opts<GlobalOptions>();
+      const options = { ...program.opts<GlobalOptions>() };
       const provided = options.token ?? process.env.HL_TOKEN;
       let token = provided;
       if (token === undefined) {
         if (!process.stdin.isTTY) {
           throw new Error("Interactive login requires a terminal. Set HL_TOKEN for scripts.");
         }
-        process.stderr.write("Create a personal token under Account → API tokens.\n");
+        const apiUrl = resolveApiUrl(options);
+        process.stderr.write(`Signing in to ${apiUrl}. Create a personal token under Account → API tokens.\n`);
         token = await promptHidden("Paste your API token: ");
+        options.apiUrl = apiUrl;
       }
       token = token.trim();
       if (!token) throw new Error("API token cannot be empty.");

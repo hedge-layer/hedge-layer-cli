@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { WorkspaceClient } from "./workspace.js";
 import { ApiClient, ApiError, validateApiUrl } from "./client.js";
 
 vi.mock("./config.js", () => ({
@@ -28,6 +29,31 @@ describe("API origin", () => {
 });
 
 describe("ApiClient", () => {
+  it("requires a separate credential when the API origin changes", () => {
+    const fetch = vi.spyOn(globalThis, "fetch");
+    expect(() => new ApiClient({ apiUrl: "https://other.example" })).toThrow("different API origin");
+    vi.stubEnv("HL_API_URL", "http://localhost:3200");
+    expect(() => new ApiClient()).toThrow("different API origin");
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it("compares normalized origins and permits explicit credentials on another server", async () => {
+    const fetch = vi.spyOn(globalThis, "fetch").mockImplementation(async () => Response.json({ tools: [] }));
+    await new ApiClient({ apiUrl: "https://SAVED.example:443/" }).listTools();
+    expect(fetch.mock.calls[0][1]?.headers).toMatchObject({ Authorization: "Bearer saved-token" });
+    vi.stubEnv("HL_TOKEN", "local-token");
+    await new ApiClient({ apiUrl: "http://localhost:3200" }).listTools();
+    expect(fetch.mock.calls[1][1]?.headers).toMatchObject({ Authorization: "Bearer local-token" });
+  });
+
+  it("keeps transfers on HTTPS when the API origin uses HTTPS", async () => {
+    const fetch = vi.spyOn(globalThis, "fetch").mockResolvedValue(Response.json({
+      file: { path: "test.txt", size: 1 }, url: "http://localhost:3000/file",
+    }));
+    await expect(new WorkspaceClient().download("test.txt")).rejects.toThrow("transfer failed");
+    expect(fetch).toHaveBeenCalledOnce();
+  });
+
   it("uses flags before environment before saved configuration", async () => {
     const fetch = vi.spyOn(globalThis, "fetch").mockImplementation(async () => Response.json({ tools: [] }));
     await new ApiClient().listTools();

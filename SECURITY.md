@@ -22,7 +22,8 @@ We will acknowledge receipt within 48 hours and aim to provide a fix or mitigati
 
 ## Token Security
 
-- API tokens are stored locally in `~/.hedgelayer/config.json` with file mode `0600`.
+- The CLI replaces `~/.hedgelayer/config.json` atomically with a private file (mode `0600` on POSIX, inherited ACLs on Windows). Treat this file as a secret.
+- Saved credentials are bound to the login origin. Explicit tokens apply to the selected server. Check the server before signing in or setting `HL_TOKEN`.
 - Tokens are transmitted to your configured API origin over HTTPS (HTTP is allowed for loopback development). Redirects are rejected.
 - Saved files transfer directly to storage using short-lived signed URLs. The CLI never sends the API token to storage or logs signed URLs.
 - The CLI does not retry tool calls or transfers. Check the current revision before replacing a file after an interrupted upload.

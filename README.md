@@ -116,6 +116,16 @@ manager. Configuration is saved to `~/.hedgelayer/config.json` with file mode
 `0600`. URLs must use HTTPS, except HTTP loopback servers for development.
 Redirects are rejected. Verbose output includes method, URL, and status only.
 
+Saved logins apply only to the API origin used at login. When changing servers,
+check the origin before pasting a token. Log in again or explicitly provide a
+token for that server. Prefer the hidden prompt or a secret manager, since
+`--token` can appear in shell history and process listings.
+
+The credential directory and file must be user-owned on POSIX and must not
+allow group or public writes. Use a regular, unlinked config file. If the CLI
+reports unsafe storage, inspect the paths and ownership before correcting
+permissions (directory `0700`, file `0600`).
+
 ## Development
 
 Use Node.js 22.18 or later in the Node 22 series for development, matching CI.

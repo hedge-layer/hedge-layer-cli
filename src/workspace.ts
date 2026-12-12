@@ -15,10 +15,12 @@ function sha256(bytes: Uint8Array): string {
 
 // Signed storage URLs are credentials. Keep them separate from API authorization,
 // redirects, diagnostics and error bodies.
-async function transfer(url: string, init: RequestInit): Promise<Response> {
+async function transfer(apiUrl: string, url: string, init: RequestInit): Promise<Response> {
   let response: Response;
   try {
     const target = validateTransport(url);
+    // Only local HTTP development servers can request plaintext loopback transfers.
+    if (target.protocol === "http:" && !apiUrl.startsWith("http:")) throw new Error();
     const headers = new Headers(init.headers);
     if (headers.has("authorization") || headers.has("cookie")) throw new Error();
     response = await fetch(target, {
@@ -70,7 +72,7 @@ export class WorkspaceClient extends ApiClient {
     if (!Number.isSafeInteger(file.size) || file.size < 0 || file.size > MAX_FILE_BYTES) {
       throw new Error("API returned an invalid file size.");
     }
-    const response = await transfer(url, { method: "GET" });
+    const response = await transfer(this.apiUrl, url, { method: "GET" });
     const bytes = Buffer.alloc(file.size);
     let offset = 0;
     for await (const chunk of response.body ?? []) {
@@ -93,7 +95,7 @@ export class WorkspaceClient extends ApiClient {
     const reservation = `${workspace}/uploads/${id}`;
     try {
       if (upload?.method !== "PUT" || !upload.headers) throw new Error("API returned an invalid upload.");
-      const response = await transfer(upload.url, { method: "PUT", headers: upload.headers, body: bytes });
+      const response = await transfer(this.apiUrl, upload.url, { method: "PUT", headers: upload.headers, body: bytes });
       await response.body?.cancel();
       const { file } = await this.request<{ file: { path: string; size: number; sha256: string } }>("POST", reservation);
       if (file?.path !== path || file.size !== bytes.length || file.sha256 !== digest) {

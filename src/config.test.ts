@@ -1,11 +1,11 @@
-import { chmodSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, linkSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("node:fs", async (original) => {
   const fs = await original<typeof import("node:fs")>();
-  return { ...fs, chmodSync: vi.fn(fs.chmodSync) };
+  return { ...fs, chmodSync: vi.fn(fs.chmodSync), renameSync: vi.fn(fs.renameSync) };
 });
 
 const state = vi.hoisted(() => ({ directory: "" }));
@@ -20,7 +20,16 @@ beforeAll(async () => {
   config = await import("./config.js");
 });
 afterAll(() => rmSync(state.directory, { recursive: true, force: true }));
-afterEach(() => { vi.mocked(chmodSync).mockReset(); vi.unstubAllGlobals(); });
+const storage = () => join(state.directory, ".hedgelayer");
+beforeEach(() => {
+  rmSync(storage(), { force: true, recursive: true });
+  mkdirSync(storage(), { mode: 0o700 });
+});
+afterEach(() => {
+  vi.mocked(chmodSync).mockReset();
+  vi.mocked(renameSync).mockReset();
+  vi.unstubAllGlobals();
+});
 
 describe("configuration", () => {
   it.skipIf(process.platform === "win32")("restricts existing storage before replacing a token", async () => {
@@ -38,12 +47,44 @@ describe("configuration", () => {
     expect(config.loadConfig().token).toBe("new-token");
   });
 
-  it.skipIf(process.platform === "win32").each([1, 2])("leaves credentials intact when permission change %s fails", (failure) => {
-    config.saveConfig({ api_url: "https://test.example", token: "old-token" });
-    if (failure === 2) vi.mocked(chmodSync).mockImplementationOnce(() => {});
-    vi.mocked(chmodSync).mockImplementationOnce(() => { throw new Error("Permission denied"); });
-    expect(() => config.saveConfig({ api_url: "https://test.example", token: "new-token" })).toThrow("Permission denied");
-    expect(config.loadConfig().token).toBe("old-token");
+  it.skipIf(process.platform === "win32").each(["chmod", "rename"])(
+    "preserves the original and cleans up temporary credentials on %s failure", (operation) => {
+      config.saveConfig({ api_url: "https://test.example", token: "old-token" });
+      const fail = () => { throw new Error("Permission denied"); };
+      if (operation === "chmod") vi.mocked(chmodSync).mockImplementationOnce(fail);
+      else vi.mocked(renameSync).mockImplementationOnce(fail);
+      expect(() => config.saveConfig({ api_url: "https://test.example", token: "new-token" })).toThrow("Permission denied");
+      expect(config.loadConfig().token).toBe("old-token");
+      expect(readdirSync(storage())).toEqual(["config.json"]);
+    },
+  );
+
+  it.skipIf(process.platform === "win32").each(["symlink", "hardlink", "directory link"])(
+    "refuses %s credential storage and leaves the target intact", (kind) => {
+      const targetDir = mkdtempSync(join(state.directory, "target-"));
+      const target = join(targetDir, "config.json");
+      writeFileSync(target, "original", { mode: 0o644 });
+      const mode = statSync(target).mode;
+      if (kind === "directory link") {
+        rmSync(storage(), { recursive: true });
+        symlinkSync(targetDir, storage());
+        expect(() => config.clearConfig()).toThrow("Unsafe credential storage");
+      } else if (kind === "symlink") symlinkSync(target, config.configPath());
+      else linkSync(target, config.configPath());
+      expect(() => config.loadConfig()).toThrow("Unsafe credential storage");
+      expect(() => config.saveConfig({ api_url: "https://test.example", token: "secret" })).toThrow("Unsafe credential storage");
+      expect(readFileSync(target, "utf8")).toBe("original");
+      expect(statSync(target).mode).toBe(mode);
+    },
+  );
+
+  it.skipIf(process.platform === "win32")("rejects configuration writable by other users", () => {
+    config.saveConfig({ api_url: "https://test.example", token: "test-token" });
+    chmodSync(config.configPath(), 0o660);
+    expect(() => config.loadConfig()).toThrow("Unsafe credential storage");
+    chmodSync(config.configPath(), 0o600);
+    chmodSync(storage(), 0o777);
+    expect(() => config.loadConfig()).toThrow("Unsafe credential storage");
   });
 
   it("uses inherited Windows ACLs", () => {
@@ -65,8 +106,10 @@ describe("configuration", () => {
   });
 
   it("handles invalid configuration without sending non-string credentials", () => {
-    writeFileSync(config.configPath(), '{"token":{"secret":true},"api_url":42}');
+    writeFileSync(config.configPath(), '{"token":{"secret":true},"api_url":42}', { mode: 0o600 });
     expect(config.loadConfig()).toEqual({ api_url: "https://hedgelayer.ai", token: null });
+    writeFileSync(config.configPath(), '{"token":"no-origin"}');
+    expect(config.loadConfig().token).toBeNull();
     writeFileSync(config.configPath(), "bad-json");
     expect(config.loadConfig().token).toBeNull();
   });
