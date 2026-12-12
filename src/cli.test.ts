@@ -1,6 +1,7 @@
 import { execFile, spawn } from "node:child_process";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, truncate, writeFile } from "node:fs/promises";
+import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
@@ -10,8 +11,9 @@ interface RecordedRequest { method?: string; url?: string; authorization?: strin
 const requests: RecordedRequest[] = [];
 let respond: (request: IncomingMessage, response: ServerResponse) => void;
 const server = createServer(async (request, response) => {
-  let body = "";
-  for await (const chunk of request) body += chunk.toString();
+  const chunks = [];
+  for await (const chunk of request) chunks.push(chunk);
+  const body = Buffer.concat(chunks).toString();
   requests.push({ method: request.method, url: request.url, authorization: request.headers.authorization, body });
   respond(request, response);
 });
@@ -41,9 +43,11 @@ afterAll(async () => {
   await rm(directory, { recursive: true, force: true });
 });
 
-function run(args: string[], stdin = ""): Promise<{ code: number | null; stdout: string; stderr: string }> {
+function run(args: string[], stdin = "", token: string | null = "test-token"): Promise<{ code: number | null; stdout: string; stderr: string }> {
   return new Promise((resolve, reject) => {
-    const child = spawn(process.execPath, ["dist/index.mjs", "--api-url", apiUrl, "--token", "test-token", ...args]);
+    const child = spawn(process.execPath, ["dist/index.mjs", "--api-url", apiUrl, ...args], {
+      env: { ...process.env, HOME: directory, USERPROFILE: directory, HL_TOKEN: token ?? undefined },
+    });
     let stdout = "";
     let stderr = "";
     child.stdout.on("data", (chunk) => stdout += chunk);
@@ -98,10 +102,13 @@ describe("built CLI against the HTTP API", () => {
     expect(requests).toHaveLength(0);
   });
 
-  it("returns nonzero for tool errors while preserving their JSON output", async () => {
-    const result = { content: [{ type: "text", text: "Order rejected" }], isError: true };
-    respond = (_request, response) => response.end(JSON.stringify(result));
-    const output = await run(["call", "submit_polymarket_order"]);
+  it.each([200, 502])("preserves structured tool errors and exits nonzero on HTTP %i", async (status) => {
+    const result = {
+      content: [{ type: "text", text: "Provider unavailable" }], isError: true,
+      structuredContent: { error: "Provider unavailable", status, retry_after_seconds: 30 },
+    };
+    respond = (_request, response) => response.writeHead(status).end(JSON.stringify(result));
+    const output = await run(["call", "search_markets"]);
     expect(output.code).toBe(1);
     expect(JSON.parse(output.stdout)).toEqual(result);
     expect(output.stderr).toBe("");
@@ -132,10 +139,169 @@ describe("built CLI against the HTTP API", () => {
     expect(requests[0].url).toBe("/api/v1/tools");
   });
 
+  it("keeps a working login after a rejected replacement and clears it on logout", async () => {
+    const login = await run(["auth", "login"], "", "  good-token  ");
+    expect(login.code).toBe(0);
+    expect(login.stdout + login.stderr).not.toContain("good-token");
+    respond = (req, res) => {
+      if (req.headers.authorization !== "Bearer good-token") res.writeHead(401).end();
+      else res.end(JSON.stringify(catalog));
+    };
+    expect((await run(["auth", "login"], "", "bad-token")).code).toBe(1);
+    expect((await run(["auth", "status"], "", null)).code).toBe(0);
+    expect((await run(["auth", "logout"], "", null)).code).toBe(0);
+    expect((await run(["auth", "status"], "", null)).code).toBe(1);
+    expect(requests.map(r => r.url)).toEqual(Array(3).fill("/api/v1/tools"));
+  });
+
   it("removes research workflows from help", async () => {
     const output = await run(["--help"]);
     expect(output.code).toBe(0);
     expect(output.stdout).toContain("tools [name]");
     expect(output.stdout).not.toMatch(/research|brief|signal|profile|ensemble/);
+  });
+});
+
+describe("saved files", () => {
+  const id = "11111111-1111-4111-8111-111111111111";
+  const path = "data/my report.csv";
+  const contents = "name,value\r\n£,5\r\n";
+  const sha256 = createHash("sha256").update(contents).digest("hex");
+  const file = { path, size: Buffer.byteLength(contents), sha256, revision: id };
+  const uploads = "/api/v1/workspace/uploads";
+  const signed = "/storage?signature=private";
+  const reservation = () => JSON.stringify({
+    id, upload: { method: "PUT", url: apiUrl + signed, headers: { "If-None-Match": "*", "Content-Type": "text/csv" } },
+  });
+
+  it("distinguishes a rejected token from a missing write permission", async () => {
+    respond = (_, response) => { response.writeHead(401).end('{"error":"Rejected test-token."}'); };
+    const rejected = await run(["auth", "login"]);
+    expect(rejected.code).toBe(1);
+    expect(rejected.stderr).toContain("HL_TOKEN");
+    expect(rejected.stderr).not.toContain("test-token");
+    expect(requests[0].url).toBe("/api/v1/tools");
+    const source = join(directory, "readonly.csv");
+    await writeFile(source, contents);
+    respond = (_, response) => { response.writeHead(403).end('{"error":"The workspace:write permission is required for test-token."}'); };
+    const denied = await run(["files", "upload", source, path]);
+    expect(denied.code).toBe(1);
+    expect(denied.stderr).toContain("workspace:write");
+    expect(denied.stderr).not.toMatch(/auth login|test-token/);
+    expect(requests).toHaveLength(2);
+  });
+
+  it("rejects oversized uploads and directories before reserving storage", async () => {
+    const source = join(directory, "oversized.csv");
+    await writeFile(source, "");
+    await truncate(source, 25 * 1024 * 1024 + 1);
+    for (const input of [source, directory]) {
+      const result = await run(["files", "upload", input, path]);
+      expect(result.code).toBe(1);
+      expect(result.stderr).toContain("regular file up to 25 MB");
+    }
+    expect(requests).toHaveLength(0);
+  });
+
+  it("rejects a different revision before using the download URL", async () => {
+    respond = (_, response) => response.end(JSON.stringify({ file, url: apiUrl + signed }));
+    const dest = join(directory, "wrong.csv");
+    const result = await run(["files", "download", path, dest, "--revision", id.replace("1111", "2222")]);
+    expect(result.code).toBe(1);
+    expect(result.stderr).toContain("different saved file or revision");
+    expect(requests).toHaveLength(1);
+    await expect(readFile(dest)).rejects.toMatchObject({ code: "ENOENT" });
+  });
+
+  it("lists and reads via the workspace routes without logging file paths", async () => {
+    const list = { enabled: true, files: [file], usage: { files: 1 } };
+    respond = (_, response) => response.end(JSON.stringify(list));
+    expect(JSON.parse((await run(["files", "list", "--prefix", "data/"])).stdout)).toEqual(list);
+    expect(requests[0].url).toBe("/api/v1/workspace?prefix=data%2F");
+    respond = (_, response) => response.writeHead(200, { "Content-Type": "text/plain; charset=utf-8" }).end(contents);
+    const result = await run(["--verbose", "files", "read", path, "--revision", id]);
+    expect(JSON.parse(result.stdout)).toEqual({ path, text: contents });
+    expect(requests[1]).toMatchObject({
+      method: "GET", authorization: "Bearer test-token",
+      url: `/api/v1/workspace/content?path=data%2Fmy+report.csv&revision=${id}`,
+    });
+    expect(result.stderr).not.toMatch(/report|test-token|revision/);
+  });
+
+  it("reserves the byte length and digest, sends only signed headers to storage and commits once", async () => {
+    const source = join(directory, "upload.csv");
+    await writeFile(source, contents);
+    respond = (request, response) => {
+      if (request.url === uploads) response.writeHead(201).end(reservation());
+      else if (request.url === signed && request.headers["if-none-match"] === "*") response.end();
+      else if (request.url === uploads + "/" + id) response.end(JSON.stringify({ file }));
+      else response.writeHead(400).end();
+    };
+    const result = await run(["--verbose", "files", "upload", source, path, "--expected-revision", id]);
+    expect(result.code).toBe(0);
+    expect(JSON.parse(result.stdout)).toEqual({ file });
+    expect(JSON.parse(requests[0].body)).toEqual({ path, size: file.size, sha256, expectedRevision: id });
+    expect(requests).toMatchObject([
+      { method: "POST", url: uploads, authorization: "Bearer test-token" },
+      { method: "PUT", url: signed, authorization: undefined, body: contents },
+      { method: "POST", url: uploads + "/" + id, authorization: "Bearer test-token" },
+    ]);
+    expect(result.stderr).not.toMatch(/private|test-token|report|storage|name,value/);
+  });
+
+  it.each(["redirect", "conflict"])("releases only the reservation after a %s without retrying", async (failure) => {
+    const source = join(directory, "failed.csv");
+    await writeFile(source, contents);
+    respond = (request, response) => {
+      if (request.url === uploads) response.end(reservation());
+      else if (request.method === "DELETE") response.writeHead(204).end();
+      else if (failure === "redirect") response.writeHead(307, { Location: apiUrl + "/unexpected" }).end();
+      else if (request.method === "PUT") response.end();
+      else response.writeHead(409).end('{"error":"This file changed during upload."}');
+    };
+    const result = await run(["--verbose", "files", "upload", source, path]);
+    expect(result.code).toBe(1);
+    expect(result.stderr).toContain(failure === "redirect" ? "transfer failed" : "file changed");
+    expect(result.stderr).not.toMatch(/private|test-token/);
+    expect(requests.map(r => r.method)).toEqual(failure === "redirect"
+      ? ["POST", "PUT", "DELETE"] : ["POST", "PUT", "POST", "DELETE"]);
+    expect(requests.at(-1)).toMatchObject({ url: uploads + "/" + id, authorization: "Bearer test-token" });
+  });
+
+  it.each(["http://storage.example", "https://user:pass@storage.example", "authorization"])(
+    "rejects unsafe storage details (%s) and cancels without exposing the signed URL", async (unsafe) => {
+      const source = join(directory, "unsafe.csv");
+      await writeFile(source, contents);
+      const data = JSON.parse(reservation());
+      if (unsafe === "authorization") data.upload.headers.Authorization = "hidden";
+      else data.upload.url = unsafe + signed;
+      respond = (request, response) => {
+        if (request.method === "DELETE") response.writeHead(204).end();
+        else response.end(JSON.stringify(data));
+      };
+      const result = await run(["--verbose", "files", "upload", source, path]);
+      expect(result.code).toBe(1);
+      expect(result.stderr).not.toMatch(/private|hidden|test-token|pass/);
+      expect(requests.map(r => r.method)).toEqual(["POST", "DELETE"]);
+    },
+  );
+
+  it("verifies downloads, never overwrites local files and keeps signed URLs private", async () => {
+    const dest = join(directory, "download.csv");
+    let body = contents;
+    respond = (request, response) => {
+      if (request.url === signed) response.end(body);
+      else response.end(JSON.stringify({ file, url: apiUrl + signed }));
+    };
+    const args = ["--verbose", "files", "download", path, dest];
+    const result = await run(args);
+    expect(result.code).toBe(0);
+    expect(requests[1]).toMatchObject({ method: "GET", url: signed, authorization: undefined });
+    expect(result.stderr + result.stdout).not.toContain("private");
+    expect(await readFile(dest, "utf8")).toBe(contents);
+    expect((await run(args)).code).toBe(1);
+    body = contents.replace("5", "6");
+    expect((await run([...args.slice(0, -1), dest + ".bad"])).code).toBe(1);
+    await expect(readFile(dest + ".bad")).rejects.toMatchObject({ code: "ENOENT" });
   });
 });

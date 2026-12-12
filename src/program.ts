@@ -1,11 +1,12 @@
 import { Command } from "commander";
+import { registerFileCommands } from "./commands/files.js";
 import { registerAuthCommands } from "./commands/auth.js";
 import { registerToolCommands } from "./commands/tools.js";
 
 export function createProgram(version: string): Command {
   const program = new Command()
     .name("hl")
-    .description("Hedge Layer — unified financial data and execution over HTTP. Results are JSON.")
+    .description("Hedge Layer — financial data tools and saved files over HTTP. Results are JSON.")
     .version(version)
     .option("--api-url <url>", "API origin (or HL_API_URL)")
     .option("--token <token>", "API token (or HL_TOKEN)")
@@ -13,5 +14,6 @@ export function createProgram(version: string): Command {
 
   registerAuthCommands(program);
   registerToolCommands(program);
+  registerFileCommands(program);
   return program;
 }
