@@ -1,5 +1,15 @@
 # Changelog
 
+## [5.1.1] - 2026-12-12
+
+- Bind saved tokens to their login origin and show the API origin before
+  prompting for a token. Supply a separate token when switching servers.
+- Save credentials atomically, reject linked or unsafe credential storage,
+  and preserve the previous login if replacement fails.
+- Require HTTPS for file transfers from HTTPS APIs.
+- Pin GitHub Actions and isolate npm publication from builds and tests.
+  Publish the verified archive with lifecycle scripts disabled.
+
 ## [5.1.0] - 2026-12-12
 
 - Add `hl files list`, `read`, `download` and `upload` for the workspace API.
