@@ -1,6 +1,6 @@
 # Changelog
 
-## [5.1.0] - Unreleased
+## [5.1.0] - 2026-12-12
 
 - Add `hl files list`, `read`, `download` and `upload` for the workspace API.
   Verify downloads, require explicit revisions for replacements and release
