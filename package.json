@@ -1,6 +1,6 @@
 {
   "name": "@hedge-layer/cli",
-  "version": "5.1.0",
+  "version": "5.1.1",
   "description": "CLI for Hedge Layer — financial data tools and saved files",
   "type": "module",
   "bin": {
