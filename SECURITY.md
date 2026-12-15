@@ -20,6 +20,18 @@ We will acknowledge receipt within 48 hours and aim to provide a fix or mitigati
 |---------|-----------|
 | Latest release | Yes |
 
+## Account access
+
+A personal token can read confirmed memories, settings and saved files. These
+records can include earlier research. Separate account endpoints also allow
+changes to preferences, memories and skills. Use the narrowest file permissions
+you need. Revoke an exposed credential in [API tokens](https://hedgelayer.ai/account/tokens).
+Logging out of the CLI removes the local saved credential. It does not revoke
+the token or erase copies of data already returned to a client.
+
+The external API does not provide direct access to provider data. This also
+applies to provider accounts and keys you connect in Hedge Layer.
+
 ## Token Security
 
 - The CLI replaces `~/.hedgelayer/config.json` atomically with a private file (mode `0600` on POSIX, inherited ACLs on Windows). Treat this file as a secret.

@@ -1,7 +1,7 @@
 {
   "name": "@hedge-layer/cli",
   "version": "5.1.1",
-  "description": "CLI for Hedge Layer — financial data tools and saved files",
+  "description": "CLI for Hedge Layer — account tools, calculations and saved files",
   "type": "module",
   "bin": {
     "hl": "dist/index.mjs"
@@ -24,7 +24,7 @@
   "keywords": [
     "finance",
     "mcp",
-    "polymarket",
+    "workspace",
     "research",
     "cli"
   ],

@@ -1,9 +1,16 @@
 # @hedge-layer/cli
 
-Use `hl` to discover and call [Hedge Layer](https://hedgelayer.ai) financial
-data tools and manage saved research files. The CLI uses the HTTP API.
-The tool catalog and schemas are shared with MCP. Saved files use the
-separate workspace API.
+Use `hl` to check your [Hedge Layer](https://hedgelayer.ai) tool settings, read
+confirmed memories, run calculations on supplied inputs and manage saved files.
+The CLI calls the HTTP API with a personal token. Saved files use the workspace API.
+
+**Change on 15 December 2026.** Hedge Layer stopped exposing provider lookups
+through the external CLI, API and MCP. This includes market prices, evidence
+searches, connected mail or documents, and data sources using your own keys.
+If an existing script gets HTTP 403 for a provider call, remove that call.
+Use the desktop app or a linked WhatsApp or Telegram chat for research.
+Changing Tools or replacing the token will not restore external provider access.
+See the [API reference](https://hedgelayer.ai/docs/api).
 
 ## Install
 
@@ -26,10 +33,8 @@ Run the following commands and paste the token at the hidden prompt.
 hl auth login
 hl auth status
 hl tools
-hl tools search_markets
-hl call search_markets --args '{"query":"bitcoin","venues":["polymarket","hyperliquid"],"limit":5}'
-hl call list_polymarket_markets
-hl call get_polymarket_orderbook --args '{"token_id":"<token-id>"}'
+hl tools get_account_settings
+hl call get_account_settings --args '{}'
 ```
 
 `hl auth login` hides token input. For scripts, provide `HL_TOKEN` through your
@@ -58,17 +63,21 @@ with HTTP 5xx. Other HTTP, network, and input errors also exit
 with status 1, with a JSON error on stderr. Command-line usage errors are
 printed by the argument parser.
 
-Arguments must be a JSON object, using exactly one input source:
+Tool arguments default to an empty object. To provide them explicitly, choose
+one input source. These commands all read the same settings.
 
 ```bash
-hl call search_markets --file query.json
-cat query.json | hl call search_markets --stdin
-hl call search_markets --args '{"query":"bitcoin"}' | jq '.structuredContent'
+hl call get_account_settings --args '{}'
+printf '%s' '{}' | hl call get_account_settings --stdin
+printf '%s' '{}' > settings-request.json
+hl call get_account_settings --file settings-request.json
 ```
 
-Use `hl tools` as the authoritative list for your server. Tool names, schemas,
-and `requiredScope` come from the API, so the CLI does not need a release when
-a provider adds a tool.
+Use `hl tools` for the current catalog and `hl tools <name>` for a schema.
+`hl call list_memories` prints private, confirmed memories. Keep that output
+out of shared logs. Only give a personal token to clients you trust. The
+separate account API allows a token with `read` to change tool preferences,
+manage memories and save skills. See the [security policy](SECURITY.md).
 
 ## Saved files and permissions
 
