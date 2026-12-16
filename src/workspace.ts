@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { ApiClient, validateTransport } from "./client.js";
 
 const workspace = "/api/v1/workspace";
+const MAX_VIEW_BYTES = 2 * 1024 * 1024;
 export const MAX_FILE_BYTES = 25 * 1024 * 1024;
 
 interface Reservation {
@@ -54,10 +55,19 @@ export class WorkspaceClient extends ApiClient {
 
   async read(path: string, revision?: string) {
     const response = await this.send("GET", `${workspace}/content?${fileQuery(path, revision)}`);
-    if (!response.headers.get("content-type")?.startsWith("text/plain")) {
+    if (response.headers.get("content-type")?.split(";")[0].trim().toLowerCase() !== "text/plain") {
+      await response.body?.cancel();
       throw new Error("API returned an invalid text file.");
     }
-    return { path, text: await response.text() };
+    // Count decoded response bytes even when Content-Length is absent or compressed.
+    const chunks: Uint8Array[] = [];
+    let size = 0;
+    for await (const chunk of response.body ?? []) {
+      size += chunk.byteLength;
+      if (size > MAX_VIEW_BYTES) throw new Error("Text preview exceeded 2 MB. Use hl files download.");
+      chunks.push(chunk);
+    }
+    return { path, text: new TextDecoder().decode(Buffer.concat(chunks, size)) };
   }
 
   async download(path: string, revision?: string) {

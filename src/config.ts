@@ -43,7 +43,11 @@ export function loadConfig(): Config {
   checkStorage(stat, false);
   const fd = openSync(CONFIG_FILE, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
   try {
-    checkStorage(fstatSync(fd), false);
+    const opened = fstatSync(fd);
+    checkStorage(opened, false);
+    if (process.platform !== "win32" && (opened.mode & 0o044) !== 0) {
+      throw new Error("Unsafe credential storage. Check ownership and set ~/.hedgelayer/config.json to mode 0600. Rotate the token if others had access.");
+    }
     const parsed = JSON.parse(readFileSync(fd, "utf8"));
     if (typeof parsed?.api_url !== "string") return defaultConfig();
     return {

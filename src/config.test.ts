@@ -87,6 +87,17 @@ describe("configuration", () => {
     expect(() => config.loadConfig()).toThrow("Unsafe credential storage");
   });
 
+  it.skipIf(process.platform === "win32").each([0o640, 0o604, 0o644])(
+    "refuses to load credentials readable by other users (mode %i)", (mode) => {
+      config.saveConfig({ api_url: "https://test.example", token: "test-token" });
+      chmodSync(config.configPath(), mode);
+      expect(() => config.loadConfig()).toThrow("0600");
+      expect(statSync(config.configPath()).mode & 0o777).toBe(mode);
+      config.clearConfig();
+      expect(config.loadConfig().token).toBeNull();
+    },
+  );
+
   it("uses inherited Windows ACLs", () => {
     vi.stubGlobal("process", { ...process, platform: "win32" });
     vi.mocked(chmodSync).mockImplementation(() => { throw new Error("No POSIX permissions"); });

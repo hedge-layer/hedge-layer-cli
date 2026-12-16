@@ -50,8 +50,8 @@ function run(args: string[], stdin = "", token: string | null = "test-token"): P
     });
     let stdout = "";
     let stderr = "";
-    child.stdout.on("data", (chunk) => stdout += chunk);
-    child.stderr.on("data", (chunk) => stderr += chunk);
+    child.stdout.setEncoding("utf8").on("data", (chunk) => stdout += chunk);
+    child.stderr.setEncoding("utf8").on("data", (chunk) => stderr += chunk);
     child.on("error", reject);
     child.on("close", (code) => resolve({ code, stdout, stderr }));
     child.stdin.end(stdin);
@@ -121,6 +121,20 @@ describe("built CLI against the HTTP API", () => {
     expect(output.code).toBe(1);
     expect(output.stdout).toBe("");
     expect(JSON.parse(output.stderr).error).toContain("Missing trade scope");
+    expect(requests).toHaveLength(1);
+  });
+
+  it.each([
+    '{"details":{"arguments":{"query":"private-input"}}}',
+    '<html>private-input</html>',
+    'upstream debug: private-input',
+  ])("omits unexpected HTTP error bodies from diagnostics (%#)", async (body) => {
+    respond = (_, response) => response.writeHead(502).end(body);
+    const result = await run(["--verbose", "call", "example"]);
+    expect(result.code).toBe(1);
+    expect(result.stdout).toBe("");
+    expect(result.stderr).toContain("API error 502");
+    expect(result.stderr).not.toContain("private-input");
     expect(requests).toHaveLength(1);
   });
 
@@ -226,6 +240,31 @@ describe("saved files", () => {
       url: `/api/v1/workspace/content?path=data%2Fmy+report.csv&revision=${id}`,
     });
     expect(result.stderr).not.toMatch(/report|test-token|revision/);
+  });
+
+  it("requires the exact text/plain media type before returning saved content", async () => {
+    respond = (_, response) => response.writeHead(200, { "Content-Type": "text/plain-extra" }).end(contents);
+    const result = await run(["files", "read", path]);
+    expect(result.code).toBe(1);
+    expect(result.stdout).toBe("");
+    expect(result.stderr).toContain("invalid text file");
+  });
+
+  it("enforces the text preview limit in bytes across chunks", async () => {
+    const chunk = "£".repeat(512 * 1024);
+    let extra = "";
+    respond = (_, response) => {
+      response.writeHead(200, { "Content-Type": "text/plain" });
+      response.write(chunk);
+      response.end(chunk + extra);
+    };
+    const args = ["files", "read", path];
+    expect(JSON.parse((await run(args)).stdout).text).toBe(chunk + chunk);
+    extra = "!";
+    const result = await run(args);
+    expect(result.code).toBe(1);
+    expect(result.stdout).toBe("");
+    expect(result.stderr).toContain("2 MB");
   });
 
   it("reserves the byte length and digest, sends only signed headers to storage and commits once", async () => {

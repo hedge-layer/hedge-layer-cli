@@ -60,8 +60,9 @@ stderr. `hl call` preserves the complete MCP result, including `content`,
 `structuredContent`, and `isError`. Tool errors (`isError: true`) retain their
 JSON output and exit with status 1, including structured tool errors returned
 with HTTP 5xx. Other HTTP, network, and input errors also exit
-with status 1, with a JSON error on stderr. Command-line usage errors are
-printed by the argument parser.
+with status 1, with a JSON error on stderr. HTTP diagnostics retain recognized
+JSON error messages and omit unexpected response bodies. Command-line usage
+errors are printed by the argument parser.
 
 Tool arguments default to an empty object. To provide them explicitly, choose
 one input source. These commands all read the same settings.
@@ -77,7 +78,7 @@ Use `hl tools` for the current catalog and `hl tools <name>` for a schema.
 `hl call list_memories` prints private, confirmed memories. Keep that output
 out of shared logs. Only give a personal token to clients you trust. The
 separate account API allows a token with `read` to change tool preferences,
-manage memories and save skills. See the [security policy](SECURITY.md).
+manage memories and save skills. See the [security policy](https://github.com/hedge-layer/hedge-layer-cli/security/policy).
 
 ## Saved files and permissions
 
@@ -131,9 +132,12 @@ token for that server. Prefer the hidden prompt or a secret manager, since
 `--token` can appear in shell history and process listings.
 
 The credential directory and file must be user-owned on POSIX and must not
-allow group or public writes. Use a regular, unlinked config file. If the CLI
-reports unsafe storage, inspect the paths and ownership before correcting
-permissions (directory `0700`, file `0600`).
+allow group or public writes. The CLI also refuses to load a config file with
+group or public read permissions. Use a regular, unlinked file. If the CLI
+reports unsafe storage, check ownership and links before correcting permissions
+(directory `0700`, file `0600`). If someone else could have read your token,
+revoke it in [API tokens](https://hedgelayer.ai/account/tokens) and sign in
+again with a new token.
 
 ## Development
 

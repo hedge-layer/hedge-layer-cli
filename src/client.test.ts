@@ -139,9 +139,10 @@ describe("ApiError", () => {
     ['{"error":"denied"}', "denied"],
     ['{"error":{"message":"denied"}}', "denied"],
     ['{"message":"denied"}', "denied"],
-    ["upstream unavailable", "upstream unavailable"],
+    ['{"error":"denied for test-token"}', "denied for [redacted]"],
+    ["upstream unavailable", "Request failed"],
     ["", "Request failed"],
   ])("preserves useful failure information from %s", (body, expected) => {
-    expect(new ApiError(403, body).message).toBe(`API error 403: ${expected}`);
+    expect(ApiError.fromBody(403, body, "test-token").message).toBe(`API error 403: ${expected}`);
   });
 });

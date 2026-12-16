@@ -95,7 +95,7 @@ export class ApiClient {
         await response.body?.cancel();
         throw new ApiError(401, `Unauthorized. ${this.authHint} from ${this.apiUrl}/account/tokens.`);
       }
-      throw new ApiError(response.status, await response.text(), this.token);
+      throw ApiError.fromBody(response.status, await response.text(), this.token);
     }
     return response;
   }
@@ -112,14 +112,17 @@ export class ApiClient {
 }
 
 export class ApiError extends Error {
-  readonly toolResult?: ToolResult;
+  constructor(readonly status: number, message: string, readonly toolResult?: ToolResult) {
+    super(`API error ${status}: ${message}`);
+    this.name = "ApiError";
+  }
 
-  constructor(readonly status: number, body: string, token?: string) {
-    let message = body || "Request failed";
+  static fromBody(status: number, body: string, token: string): ApiError {
+    let message = "Request failed";
     let toolResult: ToolResult | undefined;
     try {
       const parsed = JSON.parse(body, (_key, value) =>
-        token && typeof value === "string" ? value.replaceAll(token, "[redacted]") : value,
+        typeof value === "string" ? value.replaceAll(token, "[redacted]") : value,
       );
       if (status >= 500 && parsed?.isError === true && Array.isArray(parsed.content)) {
         toolResult = parsed;
@@ -128,10 +131,8 @@ export class ApiError extends Error {
       else if (typeof parsed?.error?.message === "string") message = parsed.error.message;
       else if (typeof parsed?.message === "string") message = parsed.message;
     } catch {
-      // Keep the response text for non-JSON errors.
+      // Raw upstream responses may contain request data. Only report known fields.
     }
-    super(`API error ${status}: ${token ? message.replaceAll(token, "[redacted]") : message}`);
-    this.name = "ApiError";
-    this.toolResult = toolResult;
+    return new ApiError(status, message, toolResult);
   }
 }
