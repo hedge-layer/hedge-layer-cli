@@ -34,7 +34,7 @@ applies to provider accounts and keys you connect in Hedge Layer.
 
 ## Token Security
 
-- The CLI replaces `~/.hedgelayer/config.json` atomically with a private file (mode `0600` on POSIX, inherited ACLs on Windows). Treat this file as a secret.
+- The CLI replaces `~/.hedgelayer/config.json` atomically with a private file (mode `0600` on POSIX, inherited ACLs on Windows). On POSIX, the CLI refuses to load a file with group or public read or write permissions. Treat this file as a secret.
 - Saved credentials are bound to the login origin. Explicit tokens apply to the selected server. Check the server before signing in or setting `HL_TOKEN`.
 - Tokens are transmitted to your configured API origin over HTTPS (HTTP is allowed for loopback development). Redirects are rejected.
 - Saved files transfer directly to storage using short-lived signed URLs. The CLI never sends the API token to storage or logs signed URLs.

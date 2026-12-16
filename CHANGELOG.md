@@ -1,5 +1,16 @@
 # Changelog
 
+## [5.1.2] - 2026-12-16
+
+- Reject saved POSIX credentials with group or public read permissions.
+  Use mode `0600` for `~/.hedgelayer/config.json`.
+- Omit unexpected HTTP response bodies from diagnostics. Keep recognized
+  JSON error messages and structured tool errors.
+- Enforce the 2 MB text preview limit while streaming `hl files read` and
+  require the `text/plain` media type.
+- Update help and examples for account tools, calculations and saved files.
+  Explain the December 15 change to external provider access.
+
 ## [5.1.1] - 2026-12-12
 
 - Bind saved tokens to their login origin and show the API origin before
